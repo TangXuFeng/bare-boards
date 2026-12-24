@@ -4,7 +4,7 @@ OBJCOPY := $(CROSS_COMPILE)objcopy
 OBJDUMP := $(CROSS_COMPILE)objdump
 SIZE    := $(CROSS_COMPILE)size
 
-TARGET     := gd32vw553_uart_cli
+TARGET     := gd32vw553_led
 RAM_TARGET := $(TARGET)_ram
 BUILD_DIR  := build
 
@@ -15,7 +15,7 @@ ISP        ?= gd32_isp
 PORT       ?= /dev/ttyUSB0
 ADDR       ?= 0x08000000
 RAM_ADDR   ?= 0x20008000
-READ_LEN   ?= 256
+READ_LEN   ?= 4096
 DUMP       := $(abspath $(BUILD_DIR)/readback.bin)
 
 ARCH    := -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
@@ -71,7 +71,7 @@ erase:
 	@false
 
 flash: $(BUILD_DIR)/$(TARGET).bin
-	$(ISP) write -device $(PORT) -addr $(ADDR) -file "$(abspath $<)"
+	$(ISP) write -device $(PORT) -addr $(ADDR) -file "$(abspath $<)" -erase
 
 run:
 	$(ISP) run -device $(PORT) -addr $(ADDR)

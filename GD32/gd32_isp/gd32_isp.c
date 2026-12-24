@@ -310,6 +310,98 @@ static int isp_read_mem(isp_ctx_t* ctx, uint32_t addr, uint8_t* out, size_t len)
     }
     return 0;
 }
+#define FLASH_BASE_ADDR 0x08000000u
+#define FLASH_PAGE_SIZE 4096u
+
+static int isp_erase_range(isp_ctx_t* ctx, uint32_t addr, size_t len)
+{
+    if (len == 0)
+        return 0;
+
+    /* 若不是写入 Flash 区域（例如写入 SRAM 0x2000xxxx），直接跳过擦除 */
+    if (addr < FLASH_BASE_ADDR) {
+        printf("Address 0x%08X is below Flash base, skipping erase.\n", addr);
+        return 0;
+    }
+
+    uint32_t start_off = addr - FLASH_BASE_ADDR;
+    uint32_t end_off = start_off + (uint32_t)len - 1u;
+    uint32_t start_page = start_off / FLASH_PAGE_SIZE;
+    uint32_t end_page = end_off / FLASH_PAGE_SIZE;
+    uint32_t num_pages = end_page - start_page + 1u;
+
+    printf("Erasing %u page(s) (4KB): page %u .. %u (0x%08X .. 0x%08X)\n",
+        num_pages, start_page, end_page,
+        FLASH_BASE_ADDR + start_page * FLASH_PAGE_SIZE,
+        FLASH_BASE_ADDR + (end_page + 1u) * FLASH_PAGE_SIZE - 1u);
+
+    if (ctx->has_cmd_ext_erase) {
+        /* CMD_EXT_ERASE (0x44): [N_H, N_L, P0_H, P0_L, ..., XOR] */
+        if (send_cmd(ctx, CMD_EXT_ERASE, 500, "CMD_EXT_ERASE") != 0)
+            return -1;
+
+        uint32_t n = num_pages - 1u;
+        size_t pkt_len = 2 + (size_t)num_pages * 2 + 1;
+        uint8_t* pkt = malloc(pkt_len);
+        if (!pkt) {
+            perror("malloc");
+            return -1;
+        }
+
+        pkt[0] = (uint8_t)((n >> 8) & 0xFF);
+        pkt[1] = (uint8_t)(n & 0xFF);
+        for (uint32_t i = 0; i < num_pages; i++) {
+            uint32_t p = start_page + i;
+            pkt[2 + i * 2] = (uint8_t)((p >> 8) & 0xFF);
+            pkt[2 + i * 2 + 1] = (uint8_t)(p & 0xFF);
+        }
+        pkt[pkt_len - 1] = xor_bytes(pkt, pkt_len - 1);
+
+        int rc = 0;
+        if (write_all(ctx->fd, pkt, pkt_len) != (ssize_t)pkt_len)
+            rc = -1;
+        else
+            rc = wait_ack(ctx->fd, 10000, "EXT_ERASE_PAGES");
+
+        free(pkt);
+        return rc;
+    }
+
+    if (ctx->has_cmd_erase) {
+        /* CMD_ERASE (0x43): [N, P0, P1, ..., XOR] */
+        if (end_page > 255u || num_pages > 256u) {
+            fprintf(stderr, "[ERASE] page index out of 8-bit range for CMD_ERASE\n");
+            return -1;
+        }
+        if (send_cmd(ctx, CMD_ERASE, 500, "CMD_ERASE") != 0)
+            return -1;
+
+        size_t pkt_len = 1 + (size_t)num_pages + 1;
+        uint8_t* pkt = malloc(pkt_len);
+        if (!pkt) {
+            perror("malloc");
+            return -1;
+        }
+
+        pkt[0] = (uint8_t)(num_pages - 1u);
+        for (uint32_t i = 0; i < num_pages; i++) {
+            pkt[1 + i] = (uint8_t)(start_page + i);
+        }
+        pkt[pkt_len - 1] = xor_bytes(pkt, pkt_len - 1);
+
+        int rc = 0;
+        if (write_all(ctx->fd, pkt, pkt_len) != (ssize_t)pkt_len)
+            rc = -1;
+        else
+            rc = wait_ack(ctx->fd, 10000, "ERASE_PAGES");
+
+        free(pkt);
+        return rc;
+    }
+
+    fprintf(stderr, "Bootloader does not advertise CMD_ERASE or CMD_EXT_ERASE.\n");
+    return -1;
+}
 
 static int isp_erase_all(isp_ctx_t* ctx)
 {
@@ -537,12 +629,12 @@ int main(int argc, char** argv)
             goto cleanup;
 
         if (do_erase) {
-            printf("Erasing flash...\n");
-            if (isp_erase_all(&ctx) != 0) {
+            if (isp_erase_range(&ctx, addr, bin_len) != 0) {
                 free(bin);
                 goto cleanup;
             }
         }
+
         printf("Writing %zu bytes to 0x%08X...\n", bin_len, addr);
         if (isp_write_mem(&ctx, addr, bin, bin_len) != 0) {
             free(bin);

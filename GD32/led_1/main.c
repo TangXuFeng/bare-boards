@@ -48,8 +48,8 @@ void c_entry(void)
     while (1) {
         /* 用 BOP 原子置位/清零，比 OCTL ^= 更少依赖读-改-写 */
         GPIO_BOP(GPIOB_BASE) = PB2_MASK; /* PB2 = 1 */
-        delay_cycles(0x300000u);
+        delay_cycles(0x3000u);
         GPIO_BOP(GPIOB_BASE) = (1u << (2u + 16u)); /* PB2 = 0 */
-        delay_cycles(0x300000u);
+        delay_cycles(0x3000u);
     }
 }
